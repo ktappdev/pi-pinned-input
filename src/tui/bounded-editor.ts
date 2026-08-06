@@ -39,7 +39,7 @@ export function isAdaptableEditor(editor: object): editor is AdaptableEditor {
  * which only holds on the Pi versions listed in SUPPORTED_PI_MINOR_VERSIONS.
  */
 const PI_EDITOR_VIEWPORT_RATIO = 0.3;
-const SUPPORTED_PI_MINOR_VERSIONS = new Set([74, 75, 77, 78, 79, 80]);
+const SUPPORTED_PI_MINOR_VERSIONS = new Set([74, 75, 77, 78, 79, 80, 84]);
 const MINIMUM_EDITOR_ROWS = 3;
 
 export function getUnsupportedPiVersionReason(version: string = VERSION): string | undefined {

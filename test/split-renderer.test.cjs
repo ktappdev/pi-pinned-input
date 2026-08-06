@@ -398,3 +398,46 @@ test("visible overlays hand off to the original renderer without repeated state 
 
   assert.deepEqual(tui.originalPreviousLineCounts, [0, 1]);
 });
+
+test("scrolling works when the scroll lookup object is a proxy wrapping the rendered TUI (pi 0.84 createInteractiveTuiReference)", () => {
+  const realTui = createRuntimeTui();
+
+  // Simulate pi 0.84's createInteractiveTuiReference proxy: forwards get/set/has
+  // and getPrototypeOf to the real TUI instance. The widget factory receives the
+  // proxy (this.ui), while doRender runs with `this` bound to the real instance.
+  const proxyTui = new Proxy({}, {
+    get: (_target, property) => Reflect.get(realTui, property, realTui),
+    set: (_target, property, value) => Reflect.set(realTui, property, value, realTui),
+    has: (_target, property) => Reflect.has(realTui, property),
+    getPrototypeOf: () => Reflect.getPrototypeOf(realTui),
+  });
+
+  // Patch is applied through the proxy (as the extension's widget callback does).
+  const status = renderer.applySplitRendererPatch(
+    { enabled: true, minimumHistoryRows: 3, lowerPaneMaxPercent: 60 },
+    proxyTui,
+  );
+  assert.equal(status.installed, true);
+  assert.equal(status.active, true);
+  const doRender = Object.getPrototypeOf(realTui).doRender;
+
+  // doRender runs on the real instance (as pi's render loop does).
+  doRender.call(realTui);
+  assert.deepEqual(
+    realTui.previousLines.slice(0, 5),
+    ["history-15", "history-16", "history-17", "history-18", "history-19"],
+  );
+
+  // Scroll is requested through the proxy (as the extension's terminal-input
+  // handler does, since getActiveTerminalTui() returns the proxy).
+  const scrollResult = renderer.scrollHistoryViewport(proxyTui, -4);
+  assert.equal(scrollResult.handled, true, "scroll must be handled even when lookup object differs from render object");
+  assert.equal(scrollResult.changed, true);
+  assert.equal(scrollResult.followBottom, false);
+
+  doRender.call(realTui);
+  assert.deepEqual(
+    realTui.previousLines.slice(0, 5),
+    ["history-11", "history-12", "history-13", "history-14", "history-15"],
+  );
+});

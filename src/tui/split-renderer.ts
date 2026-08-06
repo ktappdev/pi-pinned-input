@@ -132,6 +132,18 @@ let patchInstalled = false;
 let lastPatchReason = "not-installed";
 
 const viewportMetadata = new WeakMap<object, ViewportMetadata>();
+/**
+ * Resolve a stable identity for a TUI across pi 0.84's `createInteractiveTuiReference`
+ * proxy. The widget factory and `onTerminalInput` handler receive the proxy, while
+ * `doRender` runs bound to the real instance — two distinct objects. Both proxy and
+ * real forward `.terminal` to the same `Terminal` reference, so keying viewport
+ * metadata and history state by `tui.terminal` keeps storage and lookup aligned.
+ * Falls back to the TUI object itself when `.terminal` is unavailable.
+ */
+function resolveTuiKey(tui: object): object {
+  const terminal = (tui as TuiWithInternals).terminal;
+  return terminal ?? tui;
+}
 const historyViewportState = new WeakMap<object, HistoryViewportState>();
 
 function clamp(value: number, min: number, max: number): number {
@@ -229,7 +241,8 @@ function saveHistoryViewportState(
   state: Pick<HistoryViewportState, "viewportTop" | "followBottom" | "unseenOutput">
     & Partial<Pick<HistoryViewportState, "lastHistoryLineCount" | "lastHistoryLine">>,
 ): HistoryViewportState {
-  const previous = historyViewportState.get(tui);
+  const key = resolveTuiKey(tui);
+  const previous = historyViewportState.get(key);
   const next: HistoryViewportState = {
     viewportTop: state.viewportTop,
     followBottom: state.followBottom,
@@ -237,7 +250,7 @@ function saveHistoryViewportState(
     lastHistoryLineCount: state.lastHistoryLineCount ?? previous?.lastHistoryLineCount ?? 0,
     lastHistoryLine: state.lastHistoryLine ?? previous?.lastHistoryLine ?? "",
   };
-  historyViewportState.set(tui, next);
+  historyViewportState.set(key, next);
   return next;
 }
 
@@ -247,10 +260,11 @@ function getHistoryViewportTop(
   historyRows: number,
 ): { viewportTop: number; followBottom: boolean } {
   const maximumViewportTop = maximumHistoryViewportTop(historyLineCount, historyRows);
-  const state = historyViewportState.get(tui);
+  const key = resolveTuiKey(tui);
+  const state = historyViewportState.get(key);
 
   if (!state || state.followBottom) {
-    return saveHistoryViewportState(tui, {
+    return saveHistoryViewportState(key, {
       viewportTop: maximumViewportTop,
       followBottom: true,
       unseenOutput: false,
@@ -260,7 +274,7 @@ function getHistoryViewportTop(
   }
 
   const viewportTop = clamp(state.viewportTop, 0, maximumViewportTop);
-  return saveHistoryViewportState(tui, {
+  return saveHistoryViewportState(key, {
     viewportTop,
     followBottom: viewportTop >= maximumViewportTop,
     unseenOutput: state.unseenOutput || historyLineCount > state.lastHistoryLineCount,
@@ -409,7 +423,7 @@ function createScreenLines(
 
   const historyViewportTop = alignedViewport.viewportTop;
   const maximumViewportTop = maximumHistoryViewportTop(historyLines.length, historyRows);
-  const previousState = historyViewportState.get(tui);
+  const previousState = historyViewportState.get(resolveTuiKey(tui));
   const nextFollowBottom = followBottom || historyViewportTop >= maximumViewportTop;
   const lastHistoryLine = historyLines.at(-1) ?? "";
   const state = saveHistoryViewportState(tui, {
@@ -611,7 +625,7 @@ function logDiagnostic(event: string, fields: Record<string, unknown>): void {
 }
 
 function rememberMetadata(tui: object, layout: SplitLayout): void {
-  viewportMetadata.set(tui, {
+  viewportMetadata.set(resolveTuiKey(tui), {
     footerStartLine: layout.footerStartLine,
     lowerPaneRows: layout.lowerPaneRows,
     historyRows: layout.historyRows,
@@ -741,8 +755,9 @@ function forceOriginalRenderer(
   reason: string,
   fields: Record<string, unknown> = {},
 ): void {
-  const leavingSplitRenderer = viewportMetadata.has(thisArg);
-  viewportMetadata.delete(thisArg);
+  const key = resolveTuiKey(thisArg);
+  const leavingSplitRenderer = viewportMetadata.has(key);
+  viewportMetadata.delete(key);
   logDiagnostic("fallback", {
     reason,
     width: tui.terminal?.columns,
@@ -765,7 +780,7 @@ function forceOriginalRenderer(
 }
 
 function handOffToOriginalRenderer(tui: TuiWithInternals, originalDoRender: DoRender, thisArg: TUI): void {
-  if (viewportMetadata.has(thisArg)) {
+  if (viewportMetadata.has(resolveTuiKey(thisArg))) {
     forceOriginalRenderer(tui, originalDoRender, thisArg, "split-renderer-disabled");
     return;
   }
@@ -804,7 +819,7 @@ function shouldClearViewport(
   return tui.previousLines.length === 0
     || tui.previousWidth !== width
     || tui.previousHeight !== height
-    || !viewportMetadata.has(tui as unknown as object)
+    || !viewportMetadata.has(resolveTuiKey(tui as unknown as object))
     || shouldForceFullClearForInlineImageSpans(tui.previousLines, screenLines);
 }
 
@@ -983,7 +998,7 @@ export function scrollHistoryViewport(
     return { handled: false, changed: false };
   }
 
-  const tui = runtimeTui as unknown as object;
+  const tui = resolveTuiKey(runtimeTui as unknown as object);
   const metadata = viewportMetadata.get(tui);
   if (!metadata) {
     return { handled: false, changed: false };
@@ -1004,8 +1019,9 @@ export function resetHistoryViewport(runtimeTui?: TUI): void {
     return;
   }
 
-  historyViewportState.delete(runtimeTui as unknown as object);
-  viewportMetadata.delete(runtimeTui as unknown as object);
+  const key = resolveTuiKey(runtimeTui as unknown as object);
+  historyViewportState.delete(key);
+  viewportMetadata.delete(key);
 }
 
 export function getSplitRendererPatchStatus(): SplitRendererPatchStatus {
